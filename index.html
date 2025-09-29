@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Cờ Caro — Single-file (4 ô thắng, 2 người / vs Máy)</title>
+  <style>
+    :root { --cell-size: 44px; --gap:6px; --bg:#f3f7fb; --card:#fff; --accent:#2563eb; }
+    html,body{height:100%; margin:0}
+    body{
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial;
+      background: linear-gradient(180deg,var(--bg),#eef4ff);
+      display:flex; align-items:flex-start; justify-content:center; padding:18px;
+    }
+    .wrap{
+      width:100%; max-width:1100px; background:var(--card); border-radius:12px; padding:16px;
+      box-shadow:0 10px 30px rgba(2,6,23,0.06);
+    }
+    header{display:flex; align-items:center; gap:12px; flex-wrap:wrap}
+    h1{margin:0; font-size:20px}
+    .controls{display:flex; gap:8px; align-items:center}
+    label{font-size:14px; color:#1f2937}
+    input[type="number"]{width:64px; padding:6px; border-radius:6px; border:1px solid #cbd5e1}
+    select, button{padding:6px 10px; border-radius:8px; border:1px solid #cbd5e1; background:white; cursor:pointer}
+    #status{margin-top:10px; font-weight:600; color:#0f172a}
+    .main{
+      display:flex; gap:20px; align-items:flex-start; margin-top:12px; flex-wrap:wrap;
+    }
+    #board{
+      display:grid; gap:var(--gap); padding:8px; border-radius:10px;
+      background: linear-gradient(180deg,#f7fbff,#ffffff);
+      border:1px solid rgba(2,6,23,0.04);
+    }
+    /* cell */
+    .cell{
+      width:var(--cell-size);
+      height:var(--cell-size);
+      border-radius:8px;
+      border:1px solid rgba(15,23,42,0.06);
+      display:flex; align-items:center; justify-content:center;
+      user-select:none; cursor:pointer; font-weight:800; font-size:calc(12px + 0.6vmin);
+      transition:transform .12s ease, background .12s ease, box-shadow .12s ease;
+      background:transparent;
+    }
+    .cell:hover{ transform:translateY(-3px); background:#fbfdff; }
+    .cell.taken{ cursor:not-allowed; }
+    .cell.X{ color:#0f172a; }
+    .cell.O{ color:white; background:linear-gradient(180deg,#10b981,#059669); }
+    .cell.new-move{ animation: pop .28s ease; }
+    @keyframes pop { 0%{transform:scale(.4)} 60%{transform:scale(1.06)} 100%{transform:scale(1)} }
+
+    .cell.win{
+      box-shadow: 0 10px 30px rgba(16,185,129,0.18), 0 0 0 6px rgba(16,185,129,0.06) inset;
+      transform:scale(1.06);
+      animation: glow 900ms ease infinite;
+    }
+    @keyframes glow{ 0%{transform:scale(1.03)} 50%{transform:scale(1.08)} 100%{transform:scale(1.03)} }
+
+    .side{
+      min-width:220px;
+      font-size:13px;
+      color:#334155;
+    }
+    #debug{
+      margin-top:12px; padding:8px; background:#0f172a; color:#e6fffa; border-radius:8px;
+      max-height:160px; overflow:auto; font-family:monospace; font-size:12px;
+    }
+    .btn-primary{ background:var(--accent); color:white; border:0 }
+    .btn-muted{ background:#f8fafc; }
+    footer{ margin-top:12px; color:#475569; }
+    @media (max-width:760px){
+      .main{ flex-direction:column; align-items:center }
+      .side{ min-width:unset; width:100% }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>🎮 Cờ Caro (4 ô thắng)</h1>
+      <div class="controls">
+        <label>Kích thước:
+          <input id="sizeInput" type="number" min="6" max="20" value="12" />
+        </label>
+
+        <label>Chế độ:
+          <select id="modeInput">
+            <option value="2p">2 Người</option>
+            <option value="ai">Chơi với Máy</option>
+          </select>
+        </label>
+
+        <button id="startBtn" class="btn-primary">Bắt đầu mới</button>
+        <button id="resetBtn" class="btn-muted">Reset ván</button>
+      </div>
+    </header>
+
+    <div id="status">Nhấn "Bắt đầu mới" để tạo bàn.</div>
+
+    <div class="main">
+      <div id="board" aria-label="Bàn cờ"></div>
+
+      <div class="side">
+        <div><strong>Hướng dẫn nhanh</strong></div>
+        <ul>
+          <li>Nhấn "Bắt đầu mới" để tạo bàn cờ.</li>
+          <li>Chọn chế độ 2 người hoặc vs Máy (máy là O).</li>
+          <li>Ai nối được <strong>4</strong> ô liên tiếp sẽ thắng.</li>
+        </ul>
+
+        <div style="margin-top:8px">
+          <strong>Debug / Console</strong>
+          <div id="debug">(logs sẽ xuất ở đây)</div>
+        </div>
+      </div>
+    </div>
+
+    <footer>© Demo — nếu vẫn trắng, xem phần "Nếu vẫn không hiện" ở dưới.</footer>
+  </div>
+
+  <script>
+  (function(){
+    // --- Debug helper (gồm cả hiển thị lỗi)
+    const debugEl = document.getElementById('debug');
+    function dbg(...args){
+      console.log(...args);
+      const line = document.createElement('div');
+      line.textContent = args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ');
+      debugEl.insertBefore(line, debugEl.firstChild);
+      if(debugEl.children.length > 200) debugEl.removeChild(debugEl.lastChild);
+    }
+    window.addEventListener('error', (e)=>{
+      dbg('ERROR:', e.message, 'at', e.filename + ':' + e.lineno);
+    });
+    window.addEventListener('unhandledrejection', (ev)=> dbg('PromiseRejection:', ev.reason));
+
+    // --- Game state
+    const WIN_LEN = 4;
+    let size = 12;
+    let board = [];
+    let current = 'X';
+    let gameOver = true;
+    let locked = false; // khóa khi AI đang chơi
+    let mode = '2p';
+    let winCells = [];
+
+    const boardEl = document.getElementById('board');
+    const statusEl = document.getElementById('status');
+    const startBtn = document.getElementById('startBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const sizeInput = document.getElementById('sizeInput');
+    const modeInput = document.getElementById('modeInput');
+
+    function setStatus(txt){ statusEl.textContent = txt; dbg('STATUS:', txt); }
+
+    function makeEmptyBoard(n){
+      return Array.from({length:n}, ()=> Array.from({length:n}, ()=> null));
+    }
+
+    function render(){
+      if(!board || !board.length) { boardEl.innerHTML = ''; return; }
+      // cell size responsive
+      const maxBoardWidth = Math.min(720, window.innerWidth - 320);
+      const cellSize = Math.max(28, Math.min(56, Math.floor(maxBoardWidth / size)));
+      boardEl.style.gridTemplateColumns = `repeat(${size}, ${cellSize}px)`;
+      boardEl.style.setProperty('--cell-size', cellSize + 'px');
+      boardEl.innerHTML = '';
+      for(let r=0;r<size;r++){
+        for(let c=0;c<size;c++){
+          const div = document.createElement('div');
+          div.className = 'cell';
+          div.dataset.r = r; div.dataset.c = c;
+          if(board[r][c]){ div.classList.add('taken', board[r][c]); div.textContent = board[r][c]; }
+          div.addEventListener('click', onCellClick);
+          boardEl.appendChild(div);
+        }
+      }
+    }
+
+    function startNew(){
+      size = Math.max(6, Math.min(20, parseInt(sizeInput.value) || 12));
+      mode = modeInput.value;
+      board = makeEmptyBoard(size);
+      current = 'X'; gameOver = false; locked = false; winCells = [];
+      render();
+      setStatus(`Bắt đầu: size ${size} × ${size} — chế độ: ${ mode === 'ai' ? 'Chơi với Máy' : '2 Người' } — Lượt ${current}`);
+      dbg('New game', {size, mode});
+    }
+
+    function resetRound(){
+      if(!board || !board.length) return;
+      board = makeEmptyBoard(size);
+      current = 'X'; gameOver = false; locked = false; winCells = [];
+      render();
+      setStatus(`Đã reset — Lượt ${current}`);
+      dbg('Reset round');
+    }
+
+    function onCellClick(e){
+      if(gameOver || locked) return;
+      const el = e.currentTarget;
+      const r = parseInt(el.dataset.r,10);
+      const c = parseInt(el.dataset.c,10);
+      if(board[r][c]) return;
+      playMove(r,c,current);
+      // check result
+      const res = checkWinAt(r,c,current);
+      if(res.win){
+        winCells = res.cells;
+        highlightWin(winCells);
+        setStatus(`🎉 ${current} thắng!`);
+        gameOver = true; locked = true;
+        dbg('Win cells', winCells);
+        return;
+      }
+      if(isBoardFull()){
+        setStatus('Hòa — hết ô trống.');
+        gameOver = true; locked = true;
+        dbg('Draw');
+        return;
+      }
+      // next turn
+      if(mode === '2p'){
+        current = current === 'X' ? 'O' : 'X';
+        setStatus(`Lượt ${current}`);
+      } else { // ai mode
+        // player X just moved, now AI (O) moves
+        current = 'O';
+        setStatus('Máy đang tính...');
+        locked = true;
+        setTimeout(()=> {
+          const [ar,ac] = findAIMove();
+          if(ar==null){ setStatus('Hòa (AI không tìm ô)'); gameOver=true; locked=true; return; }
+          playMove(ar,ac,'O');
+          const rres = checkWinAt(ar,ac,'O');
+          if(rres.win){ winCells = rres.cells; highlightWin(winCells); setStatus('🤖 Máy thắng!'); gameOver=true; locked=true; dbg('AI wins', winCells); return; }
+          if(isBoardFull()){ setStatus('Hòa — hết ô trống.'); gameOver=true; locked=true; dbg('Draw after AI'); return; }
+          current = 'X';
+          locked = false;
+          setStatus(`Lượt ${current}`);
+        }, 250);
+      }
+    }
+
+    function playMove(r,c,player){
+      board[r][c] = player;
+      // update DOM cell quickly without full re-render
+      const el = boardEl.querySelector(`.cell[data-r="${r}"][data-c="${c}"]`);
+      if(el){ el.classList.add('taken', player, 'new-move'); el.textContent = player; setTimeout(()=> el.classList.remove('new-move'), 360); }
+      dbg('Move', player, [r,c]);
+    }
+
+    function isBoardFull(){
+      for(let r=0;r<size;r++) for(let c=0;c<size;c++) if(!board[r][c]) return false;
+      return true;
+    }
+
+    // Trả về {win:bool, cells:[[r,c],...]} nếu thắng
+    function checkWinAt(r,c,player){
+      r = parseInt(r); c = parseInt(c);
+      const dirs = [[0,1],[1,0],[1,1],[1,-1]];
+      for(const [dr,dc] of dirs){
+        const cells = [[r,c]];
+        let rr = r+dr, cc = c+dc;
+        while(rr>=0 && rr<size && cc>=0 && cc<size && board[rr][cc]===player){ cells.push([rr,cc]); rr+=dr; cc+=dc; }
+        rr = r-dr; cc = c-dc;
+        while(rr>=0 && rr<size && cc>=0 && cc<size && board[rr][cc]===player){ cells.unshift([rr,cc]); rr-=dr; cc-=dc; }
+        if(cells.length >= WIN_LEN){
+          // nếu dài hơn WIN_LEN => lấy 1 đoạn chứa (r,c)
+          if(cells.length === WIN_LEN) return {win:true, cells};
+          const idx = cells.findIndex(([x,y])=> x===r && y===c);
+          let start = Math.max(0, idx - Math.floor(WIN_LEN/2));
+          if(start + WIN_LEN > cells.length) start = cells.length - WIN_LEN;
+          return {win:true, cells: cells.slice(start, start+WIN_LEN)};
+        }
+      }
+      return {win:false};
+    }
+
+    function highlightWin(cells){
+      for(const [r,c] of cells){
+        const el = boardEl.querySelector(`.cell[data-r="${r}"][data-c="${c}"]`);
+        if(el) el.classList.add('win');
+      }
+    }
+
+    // AI heuristics: 1) win, 2) block, 3) best neighbor
+    function findAIMove(){
+      const empties = [];
+      for(let r=0;r<size;r++) for(let c=0;c<size;c++) if(!board[r][c]) empties.push([r,c]);
+      if(empties.length===0) return [null,null];
+
+      // win for O
+      for(const [r,c] of empties){
+        board[r][c] = 'O';
+        const res = checkWinAt(r,c,'O');
+        board[r][c] = null;
+        if(res.win) return [r,c];
+      }
+      // block X
+      for(const [r,c] of empties){
+        board[r][c] = 'X';
+        const res = checkWinAt(r,c,'X');
+        board[r][c] = null;
+        if(res.win) return [r,c];
+      }
+      // heuristic: count adjacent pieces
+      let best=[];
+      let bestScore=-1;
+      for(const [r,c] of empties){
+        let score=0;
+        for(let dr=-1; dr<=1; dr++){
+          for(let dc=-1; dc<=1; dc++){
+            if(dr===0 && dc===0) continue;
+            const rr=r+dr, cc=c+dc;
+            if(rr>=0 && rr<size && cc>=0 && cc<size && board[rr][cc]) score++;
+          }
+        }
+        // small center bias
+        const centerDist = Math.abs(r - Math.floor(size/2)) + Math.abs(c - Math.floor(size/2));
+        score += Math.max(0, 3 - Math.floor(centerDist / Math.max(1, Math.floor(size/6))));
+
+        if(score>bestScore){ bestScore=score; best=[[r,c]]; } else if(score===bestScore) best.push([r,c]);
+      }
+      const pick = best[Math.floor(Math.random()*best.length)];
+      dbg('AI pick', pick, 'score', bestScore);
+      return pick;
+    }
+
+    // hooks
+    startBtn.addEventListener('click', ()=> startNew());
+    resetBtn.addEventListener('click', ()=> resetRound());
+
+    // quick start default for convenience (uncomment if want auto-start)
+    // startNew();
+
+    // Safety: if page loaded but board not visible => log
+    dbg('Init done. UI ready. Size default:', size);
+  })();
+  </script>
+</body>
+</html>
